@@ -1,0 +1,14 @@
+{
+  "name": "portal",
+  "short_name": "portal",
+  "description": "A curated, categorized link directory (Yahoo/DMOZ style) on your Solid pod — your start page, public-readable.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#2a3140",
+  "theme_color": "#2a3140",
+  "handles": [],
+  "icons": [
+    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

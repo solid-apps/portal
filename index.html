@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>portal</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.json">
+<style>
+  :root{ --slate:#2a3140; --accent:#7e22ce; --line:#e2e6eb; --mut:#6b7480; --bad:#b91c1c; }
+  *{box-sizing:border-box}
+  body{margin:0;font:15px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1f2733;background:#f4f6f8}
+  .top{display:flex;align-items:center;gap:.6rem;background:var(--slate);color:#fff;padding:.7rem 1rem}
+  .top b{font-weight:800;letter-spacing:.04em}
+  .top a{margin-left:auto;color:#aeb6c2;text-decoration:none;font-size:.85rem}
+  .wrap{max-width:920px;margin:0 auto;padding:1rem}
+  .bar{display:flex;align-items:center;gap:.6rem;margin-bottom:1rem}
+  .bar h1{margin:0;font-size:1.4rem;flex:1}
+  button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:.5rem 1rem;font:inherit;font-weight:600;cursor:pointer}
+  button.ghost{background:#fff;color:#1f2733;border:1px solid var(--line);font-weight:500}
+  button.x{background:none;color:var(--mut);padding:.1rem .4rem;font-weight:700}
+  button.x:hover{color:var(--bad)}
+  input{font:inherit;border:1px solid var(--line);border-radius:7px;padding:.4rem .55rem}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:1rem;align-items:start}
+  .cat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:.8rem 1rem}
+  .cat h3{margin:.1rem 0 .6rem;font-size:1.05rem;border-bottom:2px solid var(--accent);padding-bottom:.3rem}
+  .lnk{margin-bottom:.5rem}
+  .lnk a{color:var(--accent);text-decoration:none;font-weight:600}
+  .lnk a:hover{text-decoration:underline}
+  .lnk .d{color:var(--mut);font-size:.85rem}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:1rem 1.1rem}
+  .muted{color:var(--mut)}
+  .erow{display:flex;gap:.4rem;margin:.3rem 0;flex-wrap:wrap}
+  .erow input.t{flex:0 0 30%}.erow input.u{flex:1;min-width:140px}.erow input.d{flex:1;min-width:140px}
+  .ecat{border:1px solid var(--line);border-radius:10px;padding:.7rem;margin-bottom:.8rem}
+  .ecat .chead{display:flex;gap:.5rem;align-items:center;margin-bottom:.4rem}
+</style>
+</head>
+<body>
+<div class="top"><b>portal</b><a href="../../../">root</a></div>
+<div class="wrap"><div id="app"></div></div>
+
+<script src="https://unpkg.com/xlogin"></script>
+<script>
+// portal - a curated, categorized link directory (Yahoo/DMOZ style) on your pod.
+// Single file, no deps. Stored public at <pod>/public/portal/directory.jsonld;
+// links use the bookmark: ontology so they interoperate with bookmarks.
+"use strict";
+var PIM = "http://www.w3.org/ns/pim/space#";
+var app = document.getElementById("app");
+var PORTAL = { name:"My Portal", categories:[] };
+var URLDOC = null;            // absolute doc URL once storage is known
+var editing = false;
+
+function authFetch(u,o){ return ((window.xlogin && window.xlogin.authFetch) || fetch)(u,o); }
+function me(){ return window.xlogin && window.xlogin.id; }
+function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];}); }
+function idOf(v){ return typeof v==="string"?v:(v&&v["@id"])||null; }
+function valOf(v){ if(v==null) return null; if(typeof v!=="object") return v; if(Array.isArray(v)) return v.length?valOf(v[0]):null; return v["@value"]||v["@id"]||null; }
+function subjects(d){ return Array.isArray(d["@graph"])?d["@graph"]:(Array.isArray(d)?d:[d]); }
+function findThis(d){ return subjects(d).filter(function(n){ return (n["@id"]||"").indexOf("#this")>=0; })[0] || subjects(d)[0] || {}; }
+
+function getLd(u){ return authFetch(u,{headers:{Accept:"application/ld+json"}}).then(function(r){ return r.ok?r.json().catch(function(){return null;}):null; }).catch(function(){return null;}); }
+function ensureContainer(u){ return authFetch(u,{method:"HEAD"}).then(function(r){ if(r.ok) return; return authFetch(u,{method:"PUT",headers:{"Content-Type":"text/turtle","Link":'<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"'},body:""}); }).catch(function(){}); }
+function discoverStorage(webid){
+  return getLd(webid.replace(/#.*$/,"")).then(function(doc){
+    if(doc){ var s=findThis(doc); var id=valOf(s["pim:storage"]||s[PIM+"storage"]||s["storage"]); if(id){ try{ return new URL(id,webid).href.replace(/\/?$/,"/"); }catch(e){} } }
+    return new URL(webid).origin + "/";
+  }).catch(function(){ try{ return new URL(webid).origin+"/"; }catch(e){ return null; } });
+}
+
+function parseDoc(doc){
+  var s = findThis(doc);
+  var name = s["schema:name"] || s.name || "My Portal";
+  var cats = s.categories || s["categories"] || [];
+  if(!Array.isArray(cats)) cats=[cats];
+  var categories = cats.map(function(c){
+    var links = (c.links||[]); if(!Array.isArray(links)) links=[links];
+    return { name: c.name || c["schema:name"] || "Links",
+      links: links.map(function(l){ return { title: valOf(l["dc:title"])||l.title||"", url: idOf(l["bookmark:recalls"])||valOf(l.url)||"", desc: valOf(l["dc:description"])||l.desc||"" }; }).filter(function(l){return l.url||l.title;}) };
+  });
+  return { name:name, categories:categories };
+}
+function buildDoc(){
+  return {
+    "@context": {"@vocab":"urn:solid:portal#","schema":"https://schema.org/","bookmark":"http://www.w3.org/2002/01/bookmark#","dc":"http://purl.org/dc/elements/1.1/"},
+    "@id":"#this", "@type":"schema:CollectionPage", "schema:name":PORTAL.name,
+    "categories": PORTAL.categories.map(function(c){
+      return { name:c.name, links: c.links.map(function(l){ var o={"@type":"bookmark:Bookmark","dc:title":l.title,"bookmark:recalls":{"@id":l.url}}; if(l.desc) o["dc:description"]=l.desc; return o; }) };
+    })
+  };
+}
+function save(){
+  return ensureContainer(URLDOC.replace(/[^/]*$/,"")).then(function(){
+    return authFetch(URLDOC,{method:"PUT",headers:{"Content-Type":"application/ld+json"},body:JSON.stringify(buildDoc(),null,2)});
+  }).then(function(r){ return r.ok; });
+}
+
+function starter(){
+  return { name:"My Portal", categories:[
+    { name:"Solid", links:[
+      {title:"Solid Project",url:"https://solidproject.org",desc:"The web, decentralized"},
+      {title:"solid-apps",url:"https://solid-apps.github.io",desc:"Tiny apps for your pod"} ]},
+    { name:"Read", links:[
+      {title:"Hacker News",url:"https://news.ycombinator.com",desc:"Tech news"} ]}
+  ]};
+}
+
+function render(){
+  if(!me()){ app.innerHTML = '<div class="card"><h2>portal</h2><p>A curated, categorized link directory — your start page, on your pod.</p><p class="muted">Sign in (login pill, bottom-right) to open and edit your portal.</p></div>'; return; }
+  return editing ? renderEdit() : renderView();
+}
+function renderView(){
+  var cats = PORTAL.categories;
+  app.innerHTML = '<div class="bar"><h1>'+esc(PORTAL.name)+'</h1><button id="edit">Edit</button></div>'+
+    (cats.length ? '<div class="grid">'+cats.map(function(c){
+      return '<div class="cat"><h3>'+esc(c.name)+'</h3>'+(c.links.length?c.links.map(function(l){
+        return '<div class="lnk"><a href="'+esc(l.url)+'" target="_blank" rel="noopener">'+esc(l.title||l.url)+'</a>'+(l.desc?'<div class="d">'+esc(l.desc)+'</div>':'')+'</div>';
+      }).join(""):'<div class="muted">No links yet.</div>')+'</div>';
+    }).join("")+'</div>' : '<div class="card muted">Your portal is empty. <button id="edit2">Add categories &amp; links</button></div>');
+  var e1=document.getElementById("edit"), e2=document.getElementById("edit2");
+  if(e1) e1.onclick=function(){ editing=true; render(); };
+  if(e2) e2.onclick=function(){ editing=true; render(); };
+}
+function renderEdit(){
+  app.innerHTML = '<div class="bar"><input id="pname" value="'+esc(PORTAL.name)+'" style="font-size:1.2rem;font-weight:700;flex:1"><button class="ghost" id="cancel">Cancel</button><button id="dosave">Save</button></div><div id="cats"></div><button class="ghost" id="addcat">+ Category</button>';
+  document.getElementById("cancel").onclick=function(){ editing=false; load().then(render); };
+  document.getElementById("addcat").onclick=function(){ syncFromForm(); PORTAL.categories.push({name:"New category",links:[{title:"",url:"",desc:""}]}); renderEdit(); };
+  document.getElementById("dosave").onclick=function(){
+    syncFromForm();
+    var b=document.getElementById("dosave"); b.disabled=true; b.textContent="Saving...";
+    save().then(function(ok){ if(ok){ editing=false; render(); } else { b.disabled=false; b.textContent="Save"; alert("Save failed - are you signed in?"); } });
+  };
+  var box=document.getElementById("cats");
+  box.innerHTML = PORTAL.categories.map(function(c,ci){
+    return '<div class="ecat" data-c="'+ci+'"><div class="chead"><input class="cname" value="'+esc(c.name)+'" placeholder="Category"><button class="x delcat">remove</button></div>'+
+      c.links.map(function(l,li){ return '<div class="erow" data-l="'+li+'"><input class="t" placeholder="title" value="'+esc(l.title)+'"><input class="u" placeholder="https://" value="'+esc(l.url)+'"><input class="d" placeholder="description" value="'+esc(l.desc)+'"><button class="x dellink">x</button></div>'; }).join("")+
+      '<button class="ghost addlink">+ link</button></div>';
+  }).join("");
+  box.querySelectorAll(".delcat").forEach(function(b){ b.onclick=function(){ syncFromForm(); PORTAL.categories.splice(+b.closest(".ecat").dataset.c,1); renderEdit(); }; });
+  box.querySelectorAll(".addlink").forEach(function(b){ b.onclick=function(){ syncFromForm(); PORTAL.categories[+b.closest(".ecat").dataset.c].links.push({title:"",url:"",desc:""}); renderEdit(); }; });
+  box.querySelectorAll(".dellink").forEach(function(b){ b.onclick=function(){ syncFromForm(); var ci=+b.closest(".ecat").dataset.c, li=+b.closest(".erow").dataset.l; PORTAL.categories[ci].links.splice(li,1); renderEdit(); }; });
+}
+function syncFromForm(){
+  var p=document.getElementById("pname"); if(p) PORTAL.name=p.value.trim()||"My Portal";
+  document.querySelectorAll("#cats .ecat").forEach(function(ce){
+    var ci=+ce.dataset.c; if(!PORTAL.categories[ci]) return;
+    PORTAL.categories[ci].name = ce.querySelector(".cname").value.trim()||"Links";
+    ce.querySelectorAll(".erow").forEach(function(re){ var li=+re.dataset.l; var l=PORTAL.categories[ci].links[li]; if(!l) return;
+      l.title=re.querySelector(".t").value.trim(); l.url=re.querySelector(".u").value.trim(); l.desc=re.querySelector(".d").value.trim(); });
+    PORTAL.categories[ci].links = PORTAL.categories[ci].links.filter(function(l){ return l.url||l.title; });
+  });
+}
+
+function load(){
+  var webid = me(); if(!webid) return Promise.resolve();
+  return discoverStorage(webid).then(function(storage){
+    URLDOC = storage + "public/portal/directory.jsonld";
+    return getLd(URLDOC).then(function(doc){
+      PORTAL = doc ? parseDoc(doc) : starter();
+    });
+  });
+}
+
+function start(){ if(!me()){ render(); return; } app.innerHTML='<div class="muted" style="padding:1rem">Loading…</div>'; load().then(render).catch(function(e){ app.innerHTML='<div class="card muted">Could not load: '+esc(e&&e.message||e)+'</div>'; }); }
+document.addEventListener("xlogin", start);
+document.addEventListener("xlogout", function(){ PORTAL={name:"My Portal",categories:[]}; editing=false; render(); });
+start();
+</script>
+</body>
+</html>
